@@ -1,0 +1,138 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>PrivaUtils Technical Reference: Client-Side Browser Execution Architecture</title>
+  <meta name="description" content="How PrivaUtils runs 18 developer, PDF, text, and security utilities entirely in local browser memory using Comlink Web Workers, transferable ArrayBuffers, and native WebCrypto." />
+  <meta name="robots" content="index, follow" />
+  <link rel="canonical" href="https://privautils.github.io/" />
+
+  <!-- Open Graph / Social -->
+  <meta property="og:type" content="article" />
+  <meta property="og:title" content="PrivaUtils Technical Reference: Client-Side Browser Execution Architecture" />
+  <meta property="og:description" content="Technical breakdown of zero-backend execution, Comlink Web Workers, native W3C WebCrypto, and local IndexedDB storage in PrivaUtils." />
+  <meta property="og:url" content="https://privautils.github.io/" />
+
+  <!-- Structured Data for Search Engines -->
+  <script type="application/ld+json">
+  {
+    "@context": "https://schema.org",
+    "@type": "TechArticle",
+    "headline": "PrivaUtils Technical Reference: Client-Side Browser Execution Architecture",
+    "description": "Engineering overview of how PrivaUtils executes 18 web utilities locally in browser memory without server uploads.",
+    "url": "https://privautils.github.io/",
+    "about": {
+      "@type": "WebApplication",
+      "name": "PrivaUtils",
+      "url": "https://privautils.com/",
+      "applicationCategory": "DeveloperApplication",
+      "operatingSystem": "Any (Web Browser)"
+    }
+  }
+  </script>
+
+  <style>
+    :root {
+      --bg: #ffffff;
+      --text: #1f2328;
+      --muted: #59636e;
+      --border: #d0d7de;
+      --accent: #0969da;
+      --code-bg: #f6f8fa;
+    }
+    @media (prefers-color-scheme: dark) {
+      :root {
+        --bg: #0d1117;
+        --text: #e6edf3;
+        --muted: #8b949e;
+        --border: #30363d;
+        --accent: #58a6ff;
+        --code-bg: #161b22;
+      }
+    }
+    body {
+      font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Helvetica, Arial, sans-serif;
+      background: var(--bg);
+      color: var(--text);
+      line-height: 1.65;
+      max-width: 780px;
+      margin: 0 auto;
+      padding: 2.5rem 1.25rem;
+    }
+    h1, h2 { line-height: 1.3; margin-top: 2rem; }
+    h1 { font-size: 1.9rem; margin-top: 0; border-bottom: 1px solid var(--border); padding-bottom: 0.6rem; }
+    h2 { font-size: 1.35rem; }
+    a { color: var(--accent); text-decoration: none; }
+    a:hover { text-decoration: underline; }
+    code {
+      background: var(--code-bg);
+      padding: 0.15rem 0.4rem;
+      border-radius: 4px;
+      font-size: 0.9em;
+    }
+    ul { padding-left: 1.25rem; }
+    li { margin-bottom: 0.6rem; }
+    .meta { color: var(--muted); font-size: 0.9rem; margin-bottom: 1.5rem; }
+    footer {
+      margin-top: 3rem;
+      padding-top: 1.25rem;
+      border-top: 1px solid var(--border);
+      color: var(--muted);
+      font-size: 0.9rem;
+    }
+  </style>
+</head>
+<body>
+  <main>
+    <article>
+      <h1>PrivaUtils Technical Reference: Client-Side Execution</h1>
+      <p class="meta">Architecture notes for <a href="https://privautils.com/">privautils.com</a> — Zero-backend browser utility suite.</p>
+
+      <p>
+        Most online utility sites work the same way: you paste a JWT, a config file, or a PDF into a form, it gets shipped to a remote server, processed, and sent back. <a href="https://privautils.com/">PrivaUtils</a> was built to remove that round trip completely. All 18 utilities follow one strict constraint—user data stays in local browser RAM. There are no backend API routes accepting strings, tokens, credentials, or uploaded files.
+      </p>
+
+      <h2>How Processing Stays on Your Device</h2>
+      <p>
+        Running heavy work directly on the main browser thread usually freezes the UI. To avoid that, tasks like formatting multi-megabyte JSON payloads, evaluating regular expressions, or splitting large PDFs run inside isolated Comlink Web Workers. Typing and scrolling stay responsive because the main thread never blocks.
+      </p>
+      <p>
+        For binary files—PDFs, PNGs, JPEGs, and WebPs—copying data between the page and a worker can spike memory usage fast. Instead of cloning those payloads, PrivaUtils passes them via zero-copy transferable <code>ArrayBuffer</code> objects, handing memory ownership straight to the worker thread.
+      </p>
+      <p>
+        On the security side, the tools avoid third-party JavaScript crypto polyfills altogether. Password generation calls native W3C WebCrypto via <code>crypto.getRandomValues</code>, while hashing and HMAC signing use hardware-accelerated <code>crypto.subtle</code>. Any user preferences or saved presets live locally inside browser <code>IndexedDB</code> rather than a remote database.
+      </p>
+
+      <h2>Utility Suites</h2>
+      <p>The 18 tools are grouped into four client-side suites:</p>
+      <ul>
+        <li>
+          <strong><a href="https://privautils.com/coding">Coding &amp; Developer Tools</a>:</strong> JSON Formatter, Base64 Converter, URL &amp; HTML Encoder, JWT Inspector, RegEx Tester, and Crontab Builder.
+        </li>
+        <li>
+          <strong><a href="https://privautils.com/document">PDF &amp; Document Tools</a>:</strong> PDF Splitter, PDF Merger, PDF Rotator, and Image to PDF Converter.
+        </li>
+        <li>
+          <strong><a href="https://privautils.com/text">Text &amp; Content Tools</a>:</strong> Case Converter, Text Metrics, SEO Slug Generator, Whitespace Sanitizer, and Bionic Reading Converter.
+        </li>
+        <li>
+          <strong><a href="https://privautils.com/security">Security &amp; Cryptography</a>:</strong> Hash &amp; HMAC Generator, Secure Password Generator, and UUID v4/v7/ULID Generator.
+        </li>
+      </ul>
+
+      <h2>Verifying Zero Outbound Payloads</h2>
+      <p>
+        You do not have to take the privacy claim on faith. Open any tool on PrivaUtils, press <code>F12</code> to launch browser DevTools, switch to the <strong>Network</strong> tab, and filter by <strong>Fetch/XHR</strong>. Run a test file or string through the utility—you will see zero outbound payload requests leave your machine.
+      </p>
+      <p>
+        For the full engineering breakdown, read <a href="https://privautils.com/about">About PrivaUtils</a>. You can also check the zero-telemetry rules in the <a href="https://privautils.com/privacy">Privacy Policy</a> and <a href="https://privautils.com/terms">Terms of Service</a>, review architectural trade-offs on the <a href="https://privautils.com/compare">Comparisons Hub</a>, or suggest a new tool through the <a href="https://privautils.com/contact">Contact page</a>.
+      </p>
+    </article>
+  </main>
+
+  <footer>
+    Hosted on GitHub Pages · Source &amp; Docs: <a href="https://github.com/privautils/PrivaUtils">github.com/privautils/PrivaUtils</a>
+  </footer>
+</body>
+</html>
