@@ -1,0 +1,121 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>Why UUID v4 Hurts Postgres Primary Keys (UUID v7 &amp; ULID)</title>
+  <meta name="description" content="Why random UUID v4 fragments PostgreSQL B-tree indexes, how RFC 9562 UUID v7 and ULID restore write locality, and Postgres 18 uuidv7() SQL syntax." />
+  <meta name="robots" content="index, follow" />
+  <link rel="canonical" href="https://privautils.github.io/uuid-v7-ulid-postgres-primary-keys.html" />
+  <meta property="og:type" content="article" />
+  <meta property="og:title" content="Why I Stopped Using UUID v4 for Postgres Primary Keys (UUID v7 and ULID)" />
+  <meta property="og:description" content="How random UUID v4 bloats PostgreSQL B-tree indexes and WAL logs, and why time-ordered RFC 9562 UUID v7 and ULID fix write performance." />
+  <meta property="og:url" content="https://privautils.github.io/uuid-v7-ulid-postgres-primary-keys.html" />
+  <script type="application/ld+json">
+  {
+    "@context": "https://schema.org",
+    "@graph": [
+      {
+        "@type": "TechArticle",
+        "headline": "Why I Stopped Using UUID v4 for Postgres Primary Keys (UUID v7 and ULID)",
+        "description": "Technical breakdown of PostgreSQL B-tree fragmentation with UUID v4 and how RFC 9562 UUID v7 and ULID restore sequential insert locality.",
+        "url": "https://privautils.github.io/uuid-v7-ulid-postgres-primary-keys.html",
+        "datePublished": "2026-12-11",
+        "dateModified": "2026-12-11",
+        "about": {
+          "@type": "WebApplication",
+          "name": "PrivaUtils UUID & GUID Generator",
+          "url": "https://privautils.com/security/uuid-generator"
+        }
+      },
+      {
+        "@type": "BreadcrumbList",
+        "itemListElement": [
+          { "@type": "ListItem", "position": 1, "name": "Home", "item": "https://privautils.github.io/" },
+          { "@type": "ListItem", "position": 2, "name": "UUID v7 & ULID for Postgres Primary Keys", "item": "https://privautils.github.io/uuid-v7-ulid-postgres-primary-keys.html" }
+        ]
+      }
+    ]
+  }
+  </script>
+  <style>
+    :root { --bg:#ffffff; --text:#1f2328; --muted:#59636e; --border:#d0d7de; --accent:#0969da; --code-bg:#f6f8fa; }
+    @media (prefers-color-scheme: dark) {
+      :root { --bg:#0d1117; --text:#e6edf3; --muted:#8b949e; --border:#30363d; --accent:#58a6ff; --code-bg:#161b22; }
+    }
+    body { font-family:-apple-system,BlinkMacSystemFont,"Segoe UI",Helvetica,Arial,sans-serif; background:var(--bg); color:var(--text); line-height:1.68; max-width:780px; margin:0 auto; padding:2.5rem 1.25rem; }
+    nav { font-size:0.9rem; margin-bottom:1.5rem; color:var(--muted); }
+    h1, h2 { line-height:1.3; margin-top:2rem; }
+    h1 { font-size:1.85rem; margin-top:0; border-bottom:1px solid var(--border); padding-bottom:0.6rem; }
+    h2 { font-size:1.35rem; }
+    a { color:var(--accent); text-decoration:none; }
+    a:hover { text-decoration:underline; }
+    code { background:var(--code-bg); padding:0.15rem 0.35rem; border-radius:4px; font-size:0.9em; }
+    pre { background:var(--code-bg); padding:1rem; border-radius:6px; overflow-x:auto; border:1px solid var(--border); }
+    pre code { background:none; padding:0; }
+    ul { padding-left:1.25rem; }
+    li { margin-bottom:0.55rem; }
+    footer { margin-top:3rem; padding-top:1.25rem; border-top:1px solid var(--border); color:var(--muted); font-size:0.9rem; }
+  </style>
+</head>
+<body>
+  <nav><a href="/">PrivaUtils Technical Reference</a> / UUID v7 &amp; ULID in Postgres</nav>
+  <main>
+    <article>
+      <h1>Why I Stopped Using UUID v4 for Postgres Primary Keys (UUID v7 and ULID)</h1>
+
+      <p>
+        Random UUID v4 primary keys feel great on day one. Under RFC 9562 (which replaced RFC 4122), 122 random bits let any service generate IDs independently with practically zero collision risk. The bill shows up later, once a PostgreSQL table crosses a few million rows and write latency starts climbing for no obvious reason.
+      </p>
+
+      <h2>Why Random UUID v4 Hurts B-Tree Write Speed</h2>
+      <p>
+        PostgreSQL backs primary keys with a B-tree index. Because UUID v4 bytes have no ordering, every new <code>INSERT</code> lands on a random leaf page somewhere in the middle of the tree.
+      </p>
+      <p>
+        With a sequential key, Postgres only needs to keep the rightmost leaf page hot in <code>shared_buffers</code>. With UUID v4, the database constantly reads cold index pages off disk, dirties them, and splits full pages in half. Disk I/O spikes, cache hit ratios drop, and Write-Ahead Log (WAL) volume grows much faster than expected because of full-page writes.
+      </p>
+
+      <h2>How UUID v7 and ULID Fix Index Locality</h2>
+      <p>
+        UUID v7 (standardized in RFC 9562) keeps the native 128-bit <code>uuid</code> column type while sorting chronologically by creation time:
+      </p>
+      <ul>
+        <li>The top 48 bits store a big-endian Unix timestamp in milliseconds.</li>
+        <li>Four bits identify version <code>7</code> and two bits mark the RFC variant.</li>
+        <li>The remaining 74 bits hold sub-millisecond monotonicity and random entropy.</li>
+      </ul>
+      <p>
+        Because new values always increase, inserts append to the right edge of the B-tree just like <code>BIGSERIAL</code>—without exposing row counts or relying on a single sequence generator.
+      </p>
+      <p>
+        ULIDs use the same timestamp-first design, encoded as 26-character Crockford Base32 strings (such as <code>01J...</code>). They stay shorter in URLs and are easier to double-click and copy from logs or dashboards.
+      </p>
+
+      <h2>Using uuidv7() in PostgreSQL 18+</h2>
+      <p>
+        PostgreSQL 18 ships with native <code>uuidv7()</code> support (older releases can get the same behavior via the <code>pg_uuidv7</code> extension):
+      </p>
+      <pre><code>-- Postgres 18+ (or older versions with the pg_uuidv7 extension)
+CREATE TABLE audit_events (
+  id uuid PRIMARY KEY DEFAULT uuidv7(),
+  payload jsonb NOT NULL
+);</code></pre>
+
+      <h2>Inspecting Timestamps, Hashes, and Passwords Locally</h2>
+      <p>
+        When seeding test tables or checking the exact epoch timestamp embedded inside a UUID v7 or ULID, I run our browser-only <a href="https://privautils.com/security/uuid-generator">UUID &amp; GUID Generator</a>. It generates batches of up to 1,000 UUID v4, UUID v7, ULID, NanoID, and Short UUID values via <code>window.crypto.getRandomValues()</code>, decodes the 48-bit timestamp visually, and exports directly to SQL, JSON, TypeScript, Go, or Rust.
+      </p>
+      <p>
+        Two sibling utilities in our <a href="https://privautils.com/security">security tools suite</a> follow the same zero-upload rule: the <a href="https://privautils.com/security/hash-generator">Hash Generator &amp; HMAC Signer</a> computes SHA-256, SHA-512, SHA-1, MD5, and CRC-32 checksums on local files using native <code>SubtleCrypto</code>, and the <a href="https://privautils.com/security/password-generator">Password Generator</a> creates high-entropy strings and passphrases with hardware CSPRNG and Shannon entropy calculations.
+      </p>
+      <p>
+        Every tool runs in local browser memory—test them directly at <a href="https://privautils.com/">privautils.com</a> with the DevTools Network tab open if you want to verify zero outbound requests.
+      </p>
+    </article>
+  </main>
+  <footer>
+    Previous note: <a href="/cleaning-csv-headers-unicode-spaces.html">Cleaning Messy CSV Headers &amp; Hidden Unicode Spaces</a> · <a href="/">Back to Index</a>
+  </footer>
+</body>
+</html>
