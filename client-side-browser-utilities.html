@@ -1,0 +1,162 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>Why We Moved Developer Utilities to Browser Memory | PrivaUtils</title>
+  <meta name="description" content="How PrivaUtils solves 64-bit JSON integer truncation, ReDoS browser freezes, and zero-copy PDF memory limits entirely in client-side browser RAM." />
+  <meta name="robots" content="index, follow" />
+  <link rel="canonical" href="https://privautils.github.io/client-side-browser-utilities.html" />
+  <meta property="og:type" content="article" />
+  <meta property="og:title" content="Why We Moved Developer Utilities to Browser Memory (and Killed Server Uploads)" />
+  <meta property="og:description" content="Engineering notes on json-bigint, sandboxed Web Worker regex timeouts, and transferable ArrayBuffers for client-side PDF tools." />
+  <meta property="og:url" content="https://privautils.github.io/client-side-browser-utilities.html" />
+  <script type="application/ld+json">
+  {
+    "@context": "https://schema.org",
+    "@graph": [
+      {
+        "@type": "TechArticle",
+        "headline": "Why We Moved Developer Utilities to Browser Memory (and Killed Server Uploads)",
+        "description": "How PrivaUtils handles 64-bit JSON integers, ReDoS protection, and zero-copy PDF processing in local browser memory.",
+        "url": "https://privautils.github.io/client-side-browser-utilities.html",
+        "datePublished": "2026-12-11",
+        "dateModified": "2026-12-11",
+        "about": {
+          "@type": "WebApplication",
+          "name": "PrivaUtils",
+          "url": "https://privautils.com/"
+        }
+      },
+      {
+        "@type": "BreadcrumbList",
+        "itemListElement": [
+          { "@type": "ListItem", "position": 1, "name": "Home", "item": "https://privautils.github.io/" },
+          { "@type": "ListItem", "position": 2, "name": "Client-Side Browser Utilities", "item": "https://privautils.github.io/client-side-browser-utilities.html" }
+        ]
+      }
+    ]
+  }
+  </script>
+  <style>
+    :root { --bg:#ffffff; --text:#1f2328; --muted:#59636e; --border:#d0d7de; --accent:#0969da; --code-bg:#f6f8fa; }
+    @media (prefers-color-scheme: dark) {
+      :root { --bg:#0d1117; --text:#e6edf3; --muted:#8b949e; --border:#30363d; --accent:#58a6ff; --code-bg:#161b22; }
+    }
+    body { font-family:-apple-system,BlinkMacSystemFont,"Segoe UI",Helvetica,Arial,sans-serif; background:var(--bg); color:var(--text); line-height:1.68; max-width:780px; margin:0 auto; padding:2.5rem 1.25rem; }
+    nav { font-size:0.9rem; margin-bottom:1.5rem; color:var(--muted); }
+    h1, h2 { line-height:1.3; margin-top:2rem; }
+    h1 { font-size:1.85rem; margin-top:0; border-bottom:1px solid var(--border); padding-bottom:0.6rem; }
+    h2 { font-size:1.35rem; }
+    a { color:var(--accent); text-decoration:none; }
+    a:hover { text-decoration:underline; }
+    code { background:var(--code-bg); padding:0.15rem 0.35rem; border-radius:4px; font-size:0.9em; }
+    pre { background:var(--code-bg); padding:1rem; border-radius:6px; overflow-x:auto; border:1px solid var(--border); }
+    pre code { background:none; padding:0; }
+    ul { padding-left:1.25rem; }
+    li { margin-bottom:0.55rem; }
+    footer { margin-top:3rem; padding-top:1.25rem; border-top:1px solid var(--border); color:var(--muted); font-size:0.9rem; }
+  </style>
+</head>
+<body>
+  <nav><a href="/">PrivaUtils Technical Reference</a> / Client-Side Execution</nav>
+  <main>
+    <article>
+      <h1>Why We Moved Developer Utilities to Browser Memory (and Killed Server Uploads)</h1>
+
+      <p>
+        Open Chrome DevTools on most online formatter or PDF sites and watch the Network tab. The moment you paste a bearer token or drop in a 10MB contract, the page fires a <code>POST</code> request to a remote backend. That server parses your input and sends the output back.
+      </p>
+      <p>
+        Even when the site owner means well, remote utility servers create real exposure. Payloads end up in reverse proxy buffers, access logs, or temporary disks. Paste a production API key or a customer record once, and you no longer control where it lives.
+      </p>
+      <p>
+        We built <a href="https://privautils.com/">PrivaUtils</a> to cut the server out of the loop completely. Every tool—whether coding, PDF, text, or cryptography—runs in local browser memory via Web Workers, WebAssembly, and native WebCrypto. Getting that to feel fast meant solving three specific browser engineering problems.
+      </p>
+
+      <h2>1. The 64-Bit Integer Problem in JSON</h2>
+      <p>
+        JavaScript numbers follow IEEE 754 double-precision floating-point rules. Any integer past <code>2^53 - 1</code> silently loses precision:
+      </p>
+      <pre><code>Number.MAX_SAFE_INTEGER; // 9,007,199,254,740,991</code></pre>
+      <p>
+        Backends routinely emit 64-bit Snowflake IDs (Discord, X, Mastodon) and database primary keys larger than that ceiling. Pass one through standard <code>JSON.parse()</code> and JavaScript rounds the tail off without throwing an error:
+      </p>
+      <pre><code>const data = JSON.parse('{"user_id": 9223372036854775807}');
+console.log(data.user_id);
+// Output: 9223372036854776000</code></pre>
+      <p>
+        Copy that formatted output into Postman or a SQL console and your lookup misses. In our <a href="https://privautils.com/coding/json-formatter">JSON Formatter</a>, we skip native <code>JSON.parse</code> for numeric tokens and parse raw sequences with <code>json-bigint</code>. Values above <code>Number.MAX_SAFE_INTEGER</code> stay intact as native <code>BigInt</code> objects across tree view, search, and minification.
+      </p>
+
+      <h2>2. Stopping ReDoS from Freezing the Tab</h2>
+      <p>
+        Running user-supplied regular expressions in the browser exposes the tab to catastrophic backtracking. A nested quantifier like <code>(a+)+$</code> tested against <code>aaaaaaaaaaaaaaaaaaaaaaaaaaaaab</code> locks up the JavaScript engine. On the main thread, that freezes the entire page.
+      </p>
+      <p>
+        Our <a href="https://privautils.com/coding/regex-tester">RegEx Tester</a> isolates every run inside a dedicated Web Worker guarded by a 200ms watchdog timer:
+      </p>
+      <pre><code>export function runRegexWithTimeout(
+  pattern: string,
+  flags: string,
+  corpus: string,
+  timeoutMs: number = 200
+): Promise&lt;MatchResult[]&gt; {
+  return new Promise((resolve, reject) =&gt; {
+    const worker = new Worker(new URL('./regex.worker.ts', import.meta.url));
+
+    const watchdog = setTimeout(() =&gt; {
+      worker.terminate();
+      reject(new Error('Evaluation cancelled: possible catastrophic backtracking (ReDoS).'));
+    }, timeoutMs);
+
+    worker.onmessage = (event) =&gt; {
+      clearTimeout(watchdog);
+      worker.terminate();
+      resolve(event.data);
+    };
+
+    worker.onerror = (err) =&gt; {
+      clearTimeout(watchdog);
+      worker.terminate();
+      reject(err);
+    };
+
+    worker.postMessage({ pattern, flags, corpus });
+  });
+}</code></pre>
+      <p>
+        If evaluation crosses 200 milliseconds, the main thread kills the worker immediately and returns a clear timeout warning instead of hanging the browser.
+      </p>
+
+      <h2>3. Zero-Copy Binary Buffers for PDF Processing</h2>
+      <p>
+        A multi-page PDF packed with scans can easily eat 40MB of RAM. Both our <a href="https://privautils.com/document/pdf-merger">PDF Merger</a> and <a href="https://privautils.com/document/pdf-splitter">PDF Splitter</a> run <code>pdf-lib</code> inside background workers, which introduces a subtle memory trap: passing a 40MB <code>ArrayBuffer</code> through plain <code>postMessage</code> clones the entire buffer. Memory doubles on the spot, and mobile browsers start crashing tabs.
+      </p>
+      <p>
+        Transferable Objects avoid the copy altogether:
+      </p>
+      <pre><code>// Passing [buffer] transfers memory ownership instead of cloning
+const buffer = await file.arrayBuffer();
+worker.postMessage({ action: 'MERGE_PDFS', buffer }, [buffer]);</code></pre>
+      <p>
+        Once transferred, the buffer detaches from the main thread (0 bytes) and belongs strictly to the worker. When assembly finishes, the worker hands the final buffer back to create a local Blob URL for download. Zero bytes touch the network.
+      </p>
+
+      <h2>Browser APIs Doing the Heavy Lifting</h2>
+      <ul>
+        <li><strong>WebCrypto (<code>SubtleCrypto</code>):</strong> Native SHA-256, SHA-512, and HMAC signing without shipping third-party JS crypto libraries.</li>
+        <li><strong>Comlink &amp; Web Workers:</strong> Clean RPC calls that keep heavy parsing off the DOM thread.</li>
+        <li><strong>OffscreenCanvas:</strong> Background image resizing and format conversion before PDF packaging.</li>
+      </ul>
+
+      <p>
+        If you want to verify the zero-upload claim yourself, open any tool on <a href="https://privautils.com/">privautils.com</a> with the Fetch/XHR network filter running and watch the request log stay empty.
+      </p>
+    </article>
+  </main>
+  <footer>
+    Next note: <a href="/encodeuri-vs-encodeuricomponent.html">Why encodeURI Breaks Query Strings (and When %20 Beats +)</a> · <a href="/">Back to Index</a>
+  </footer>
+</body>
+</html>

@@ -1,0 +1,115 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>Cleaning CSV Headers, Code Casing &amp; Hidden Unicode Spaces</title>
+  <meta name="description" content="Fix ALL CAPS spreadsheet headers, convert between camelCase, PascalCase, snake_case, and kebab-case, and strip invisible U+00A0 and U+200B Unicode whitespace locally." />
+  <meta name="robots" content="index, follow" />
+  <link rel="canonical" href="https://privautils.github.io/cleaning-csv-headers-unicode-spaces.html" />
+  <meta property="og:type" content="article" />
+  <meta property="og:title" content="Cleaning Messy CSV Headers, Code Identifiers, and Hidden Unicode Spaces" />
+  <meta property="og:description" content="Excel casing formulas, developer identifier conventions, and catching invisible zero-width spaces that break JSON.parse and SQL queries." />
+  <meta property="og:url" content="https://privautils.github.io/cleaning-csv-headers-unicode-spaces.html" />
+  <script type="application/ld+json">
+  {
+    "@context": "https://schema.org",
+    "@graph": [
+      {
+        "@type": "TechArticle",
+        "headline": "Cleaning Messy CSV Headers, Code Identifiers, and Hidden Unicode Spaces",
+        "description": "Practical guide to spreadsheet case conversion, developer naming conventions, and stripping hidden Unicode whitespace characters.",
+        "url": "https://privautils.github.io/cleaning-csv-headers-unicode-spaces.html",
+        "datePublished": "2026-12-11",
+        "dateModified": "2026-12-11",
+        "about": {
+          "@type": "WebApplication",
+          "name": "PrivaUtils Text & Content Tools",
+          "url": "https://privautils.com/text"
+        }
+      },
+      {
+        "@type": "BreadcrumbList",
+        "itemListElement": [
+          { "@type": "ListItem", "position": 1, "name": "Home", "item": "https://privautils.github.io/" },
+          { "@type": "ListItem", "position": 2, "name": "CSV Headers & Unicode Spaces", "item": "https://privautils.github.io/cleaning-csv-headers-unicode-spaces.html" }
+        ]
+      }
+    ]
+  }
+  </script>
+  <style>
+    :root { --bg:#ffffff; --text:#1f2328; --muted:#59636e; --border:#d0d7de; --accent:#0969da; --code-bg:#f6f8fa; }
+    @media (prefers-color-scheme: dark) {
+      :root { --bg:#0d1117; --text:#e6edf3; --muted:#8b949e; --border:#30363d; --accent:#58a6ff; --code-bg:#161b22; }
+    }
+    body { font-family:-apple-system,BlinkMacSystemFont,"Segoe UI",Helvetica,Arial,sans-serif; background:var(--bg); color:var(--text); line-height:1.68; max-width:780px; margin:0 auto; padding:2.5rem 1.25rem; }
+    nav { font-size:0.9rem; margin-bottom:1.5rem; color:var(--muted); }
+    h1, h2 { line-height:1.3; margin-top:2rem; }
+    h1 { font-size:1.85rem; margin-top:0; border-bottom:1px solid var(--border); padding-bottom:0.6rem; }
+    h2 { font-size:1.35rem; }
+    a { color:var(--accent); text-decoration:none; }
+    a:hover { text-decoration:underline; }
+    code { background:var(--code-bg); padding:0.15rem 0.35rem; border-radius:4px; font-size:0.9em; }
+    pre { background:var(--code-bg); padding:1rem; border-radius:6px; overflow-x:auto; border:1px solid var(--border); }
+    pre code { background:none; padding:0; }
+    ul { padding-left:1.25rem; }
+    li { margin-bottom:0.55rem; }
+    footer { margin-top:3rem; padding-top:1.25rem; border-top:1px solid var(--border); color:var(--muted); font-size:0.9rem; }
+  </style>
+</head>
+<body>
+  <nav><a href="/">PrivaUtils Technical Reference</a> / Text &amp; Unicode Cleanup</nav>
+  <main>
+    <article>
+      <h1>Cleaning Messy CSV Headers, Code Identifiers, and Hidden Unicode Spaces</h1>
+
+      <p>
+        An annoying amount of engineering time disappears into tiny text fixes: normalizing ALL CAPS spreadsheet exports, renaming database columns from <code>PascalCase</code> to <code>snake_case</code>, or hunting down why a working regex suddenly fails on a string pasted out of Slack.
+      </p>
+      <p>
+        Almost every time, the culprit is either mismatched casing conventions or invisible Unicode whitespace.
+      </p>
+
+      <h2>Spreadsheet Casing Formulas vs. Source Code Identifiers</h2>
+      <p>
+        Excel and Google Sheets still lack a built-in toolbar button for case conversion, so you have to drop formulas into a helper column and paste values back over the original cells:
+      </p>
+      <pre><code>=UPPER(A1)
+=LOWER(A1)
+=PROPER(A1)
+=UPPER(LEFT(A1,1)) &amp; LOWER(RIGHT(A1,LEN(A1)-1))</code></pre>
+      <p>
+        In source code, spaces disappear because parsers treat them as token boundaries. JavaScript variables use <code>camelCase</code> (<code>userProfileId</code>), React components and C# classes use <code>PascalCase</code> (<code>UserProfileId</code>), Python and Postgres columns expect <code>snake_case</code>, and CSS classes or REST routes stick to <code>kebab-case</code>.
+      </p>
+      <p>
+        If you want to preview all 17 formats side by side without uploading internal schema names or client copy, paste your text into the <a href="https://privautils.com/text/case-converter">online Case Converter</a>. It runs in local browser RAM, saves preferences in IndexedDB, and includes a dedicated Excel formulas tab.
+      </p>
+
+      <h2>The Invisible Unicode Whitespace Trap</h2>
+      <p>
+        Copy text out of a PDF, Google Doc, or chat message and you frequently drag along non-breaking spaces (<code>U+00A0</code>), zero-width spaces (<code>U+200B</code>), or zero-width joiners. They look identical to standard ASCII spaces in an editor, right up until <code>JSON.parse</code>, a CSV parser, or a SQL <code>WHERE</code> clause rejects the row.
+      </p>
+      <p>
+        Passing suspect strings through a local <a href="https://privautils.com/text/whitespace-sanitizer">Whitespace Sanitizer</a> highlights and removes hidden Unicode codepoints, duplicate spaces, and stray blank lines before they reach production.
+      </p>
+
+      <h2>Clean URL Slugs and Readability Checks</h2>
+      <p>
+        When cleaning CMS exports or editorial headlines at the same time, two other tools in the <a href="https://privautils.com/text">text tools hub</a> cover the remaining prep work:
+      </p>
+      <ul>
+        <li>The <a href="https://privautils.com/text/slug-generator">SEO Slug Generator</a> transliterates accented characters (<code>café</code> to <code>cafe</code>), strips punctuation, and outputs clean hyphenated slugs.</li>
+        <li><a href="https://privautils.com/text/text-metrics">Text Metrics</a> calculates word count, character count, reading time, and Flesch-Kincaid readability scores locally.</li>
+      </ul>
+
+      <p>
+        Everything runs inside the browser tab with zero outbound requests—open the DevTools Network panel while editing if you want to confirm nothing leaves your machine.
+      </p>
+    </article>
+  </main>
+  <footer>
+    Previous note: <a href="/encodeuri-vs-encodeuricomponent.html">Why encodeURI Breaks Query Strings</a> · <a href="/">Back to Index</a>
+  </footer>
+</body>
+</html>

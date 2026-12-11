@@ -1,0 +1,111 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>Why encodeURI Breaks Query Strings (%20 vs +) | PrivaUtils</title>
+  <meta name="description" content="Practical RFC 3986 percent-encoding and RFC 4648 Base64 guide: when to use encodeURI vs encodeURIComponent, why %20 breaks + webhook signatures, and UTF-16 emoji bugs." />
+  <meta name="robots" content="index, follow" />
+  <link rel="canonical" href="https://privautils.github.io/encodeuri-vs-encodeuricomponent.html" />
+  <meta property="og:type" content="article" />
+  <meta property="og:title" content="Why encodeURI Breaks Query Strings (and When %20 Beats +)" />
+  <meta property="og:description" content="RFC 3986 percent-encoding vs HTML form encoding, HMAC webhook signature mismatches, and URL-safe Base64." />
+  <meta property="og:url" content="https://privautils.github.io/encodeuri-vs-encodeuricomponent.html" />
+  <script type="application/ld+json">
+  {
+    "@context": "https://schema.org",
+    "@graph": [
+      {
+        "@type": "TechArticle",
+        "headline": "Why encodeURI Breaks Query Strings (and When %20 Beats +)",
+        "description": "RFC 3986 percent-encoding and RFC 4648 Base64 reference covering encodeURI vs encodeURIComponent and webhook signature bugs.",
+        "url": "https://privautils.github.io/encodeuri-vs-encodeuricomponent.html",
+        "datePublished": "2026-12-11",
+        "dateModified": "2026-12-11",
+        "about": {
+          "@type": "WebApplication",
+          "name": "PrivaUtils URL & HTML Entity Encoder",
+          "url": "https://privautils.com/coding/url-encoder"
+        }
+      },
+      {
+        "@type": "BreadcrumbList",
+        "itemListElement": [
+          { "@type": "ListItem", "position": 1, "name": "Home", "item": "https://privautils.github.io/" },
+          { "@type": "ListItem", "position": 2, "name": "RFC 3986 & Base64 Reference", "item": "https://privautils.github.io/encodeuri-vs-encodeuricomponent.html" }
+        ]
+      }
+    ]
+  }
+  </script>
+  <style>
+    :root { --bg:#ffffff; --text:#1f2328; --muted:#59636e; --border:#d0d7de; --accent:#0969da; --code-bg:#f6f8fa; }
+    @media (prefers-color-scheme: dark) {
+      :root { --bg:#0d1117; --text:#e6edf3; --muted:#8b949e; --border:#30363d; --accent:#58a6ff; --code-bg:#161b22; }
+    }
+    body { font-family:-apple-system,BlinkMacSystemFont,"Segoe UI",Helvetica,Arial,sans-serif; background:var(--bg); color:var(--text); line-height:1.68; max-width:780px; margin:0 auto; padding:2.5rem 1.25rem; }
+    nav { font-size:0.9rem; margin-bottom:1.5rem; color:var(--muted); }
+    h1, h2 { line-height:1.3; margin-top:2rem; }
+    h1 { font-size:1.85rem; margin-top:0; border-bottom:1px solid var(--border); padding-bottom:0.6rem; }
+    h2 { font-size:1.35rem; }
+    a { color:var(--accent); text-decoration:none; }
+    a:hover { text-decoration:underline; }
+    code { background:var(--code-bg); padding:0.15rem 0.35rem; border-radius:4px; font-size:0.9em; }
+    pre { background:var(--code-bg); padding:1rem; border-radius:6px; overflow-x:auto; border:1px solid var(--border); }
+    pre code { background:none; padding:0; }
+    footer { margin-top:3rem; padding-top:1.25rem; border-top:1px solid var(--border); color:var(--muted); font-size:0.9rem; }
+  </style>
+</head>
+<body>
+  <nav><a href="/">PrivaUtils Technical Reference</a> / RFC 3986 &amp; Base64</nav>
+  <main>
+    <article>
+      <h1>Why encodeURI Breaks Query Strings (and When %20 Beats +)</h1>
+
+      <p>
+        Most broken OAuth callbacks and failing webhook signatures come down to one mix-up: calling <code>encodeURI</code> where <code>encodeURIComponent</code> was needed, or confusing RFC 3986 percent-encoding with legacy HTML form encoding.
+      </p>
+
+      <h2>encodeURI vs encodeURIComponent</h2>
+      <p>
+        <code>encodeURI</code> is built for a complete URL you still want to remain clickable, so it leaves structural characters like <code>://</code>, <code>?</code>, <code>&amp;</code>, and <code>=</code> untouched. <code>encodeURIComponent</code> is for individual parameter keys and values. If a user's email or search filter contains <code>&amp;</code> or <code>=</code>, <code>encodeURIComponent</code> escapes them to <code>%26</code> and <code>%3D</code> so they cannot split your query string into bogus parameters.
+      </p>
+
+      <pre><code>// Full URL stays clickable
+encodeURI('https://example.com/search?q=hello world');
+// -&gt; 'https://example.com/search?q=hello%20world'
+
+// Individual parameter value escapes &amp;, =, and +
+encodeURIComponent('a=1&amp;b=two words');
+// -&gt; 'a%3D1%26b%3Dtwo%20words'</code></pre>
+
+      <h2>Why Spaces Become %20 in One Stack and + in Another</h2>
+      <p>
+        Under RFC 3986, a space encodes to <code>%20</code>. HTML form submissions (<code>application/x-www-form-urlencoded</code>) predate RFC 3986 and turn spaces into <code>+</code> instead. Older backend helpers like ASP.NET <code>Server.UrlEncode</code> and Java <code>URLEncoder.encode</code> emit <code>+</code> by default, while JavaScript <code>encodeURIComponent</code> and Python <code>urllib.parse.quote</code> emit <code>%20</code>.
+      </p>
+      <p>
+        Mixing the two breaks HMAC webhook verification immediately. Your server signs a canonical payload with <code>%20</code>, the caller sends <code>+</code>, and you lose an hour chasing a 401.
+      </p>
+
+      <h2>Two Other Encoding Bugs That Slip Into Production</h2>
+      <p>
+        <strong>1. 4-byte emojis and non-Latin characters:</strong> Older encoders built on <code>String.fromCharCode</code> split UTF-16 surrogate pairs and corrupt characters like rockets or accented names. Reach for <code>TextEncoder</code> or <code>String.fromCodePoint</code> so multi-byte sequences survive intact.
+      </p>
+      <p>
+        <strong>2. Unescaped HTML attributes:</strong> Dropping raw user strings into DOM attributes without converting <code>&lt;</code>, <code>&gt;</code>, <code>&amp;</code>, and quotes into entities (<code>&amp;lt;</code>, <code>&amp;gt;</code>, <code>&amp;amp;</code>, <code>&amp;quot;</code>) opens cross-site scripting bugs. Use OWASP <code>Encode.forHtmlContent</code> in Java or <code>html.escape</code> in Python.
+      </p>
+
+      <h2>Debugging Redirect URIs Without Leaking Staging Tokens</h2>
+      <p>
+        When a redirect URL carries a staging token or customer email, pasting it into an ad-heavy server-side encoder is a bad habit. Our browser-only <a href="https://privautils.com/coding/url-encoder">URL and HTML Entity Encoder</a> inside the <a href="https://privautils.com/coding">coding tools suite</a> flips between <code>%20</code> and <code>+</code> in one click, unpacks query strings into an editable key-value table, flags malformed <code>%ZZ</code> sequences with exact character offsets, and outputs copy-ready snippets for JavaScript, Python, C#, PHP, Java, and SQL Server.
+      </p>
+      <p>
+        Need URL-safe RFC 4648 Base64 without trailing <code>=</code> padding issues? The <a href="https://privautils.com/coding/base64-converter">Base64 Converter</a> handles text, images, and PDFs in local RAM as well, with zero network traffic.
+      </p>
+    </article>
+  </main>
+  <footer>
+    Next note: <a href="/cleaning-csv-headers-unicode-spaces.html">Cleaning Messy CSV Headers, Code Identifiers, and Hidden Unicode Spaces</a> · <a href="/">Back to Index</a>
+  </footer>
+</body>
+</html>
