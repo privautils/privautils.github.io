@@ -1,0 +1,104 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>Why Your Linux Cron Expression Fails in AWS EventBridge</title>
+  <meta name="description" content="Why 5-field Linux cron expressions fail in AWS EventBridge and Spring Quartz: field counts, the * vs ? wildcard rule, and Sunday numbering (0 vs 1)." />
+  <meta name="robots" content="index, follow" />
+  <link rel="canonical" href="https://privautils.github.io/linux-cron-vs-aws-eventbridge-quartz.html" />
+  <meta property="og:type" content="article" />
+  <meta property="og:title" content="Why Your Cron Expression Worked in Linux and Failed in AWS EventBridge" />
+  <meta property="og:description" content="Three cron dialect differences that break production schedules when moving from Linux crontab to Spring Quartz or AWS EventBridge." />
+  <meta property="og:url" content="https://privautils.github.io/linux-cron-vs-aws-eventbridge-quartz.html" />
+  <script type="application/ld+json">
+  {
+    "@context": "https://schema.org",
+    "@graph": [
+      {
+        "@type": "TechArticle",
+        "headline": "Why Your Cron Expression Worked in Linux and Failed in AWS EventBridge",
+        "description": "Breakdown of cron syntax differences across Linux Vixie cron, Spring Quartz, GitHub Actions, and AWS EventBridge.",
+        "url": "https://privautils.github.io/linux-cron-vs-aws-eventbridge-quartz.html",
+        "datePublished": "2026-12-12",
+        "dateModified": "2026-12-12",
+        "about": {
+          "@type": "WebApplication",
+          "name": "PrivaUtils Crontab Builder",
+          "url": "https://privautils.com/coding/crontab-builder"
+        }
+      },
+      {
+        "@type": "BreadcrumbList",
+        "itemListElement": [
+          { "@type": "ListItem", "position": 1, "name": "Home", "item": "https://privautils.github.io/" },
+          { "@type": "ListItem", "position": 2, "name": "Linux Cron vs AWS EventBridge", "item": "https://privautils.github.io/linux-cron-vs-aws-eventbridge-quartz.html" }
+        ]
+      }
+    ]
+  }
+  </script>
+  <style>
+    :root { --bg:#ffffff; --text:#1f2328; --muted:#59636e; --border:#d0d7de; --accent:#0969da; --code-bg:#f6f8fa; }
+    @media (prefers-color-scheme: dark) {
+      :root { --bg:#0d1117; --text:#e6edf3; --muted:#8b949e; --border:#30363d; --accent:#58a6ff; --code-bg:#161b22; }
+    }
+    body { font-family:-apple-system,BlinkMacSystemFont,"Segoe UI",Helvetica,Arial,sans-serif; background:var(--bg); color:var(--text); line-height:1.68; max-width:780px; margin:0 auto; padding:2.5rem 1.25rem; }
+    nav { font-size:0.9rem; margin-bottom:1.5rem; color:var(--muted); }
+    h1, h2 { line-height:1.3; margin-top:2rem; }
+    h1 { font-size:1.85rem; margin-top:0; border-bottom:1px solid var(--border); padding-bottom:0.6rem; }
+    h2 { font-size:1.35rem; }
+    a { color:var(--accent); text-decoration:none; }
+    a:hover { text-decoration:underline; }
+    code { background:var(--code-bg); padding:0.15rem 0.35rem; border-radius:4px; font-size:0.9em; }
+    pre { background:var(--code-bg); padding:1rem; border-radius:6px; overflow-x:auto; border:1px solid var(--border); }
+    pre code { background:none; padding:0; }
+    footer { margin-top:3rem; padding-top:1.25rem; border-top:1px solid var(--border); color:var(--muted); font-size:0.9rem; }
+  </style>
+</head>
+<body>
+  <nav><a href="/">PrivaUtils Technical Reference</a> / Linux Cron vs AWS EventBridge</nav>
+  <main>
+    <article>
+      <h1>Why Your Cron Expression Worked in Linux and Failed in AWS EventBridge</h1>
+
+      <p>
+        Cron syntax looks universal right up until you migrate a scheduled job from a Linux box to Spring Quartz, GitHub Actions, or AWS EventBridge. Suddenly a valid five-field expression fails deployment validation—or worse, fires at midnight on the wrong day of the week.
+      </p>
+      <p>
+        Three dialect differences account for almost every production schedule bug.
+      </p>
+
+      <h2>1. Five Fields vs. Six Fields vs. Seven Fields</h2>
+      <p>
+        Standard UNIX crontab uses five fields: <code>minute hour day-of-month month day-of-week</code>. Seconds-based schedulers like Spring and Quartz prepend a <code>seconds</code> field at the start (<code>0 */5 * * * *</code>). AWS EventBridge keeps minute-level precision but appends a <code>year</code> field at the end (<code>cron(0 12 * * ? *)</code>).
+      </p>
+
+      <h2>2. The Day-of-Month vs. Day-of-Week Conflict (* vs. ?)</h2>
+      <p>
+        In standard UNIX cron, setting both day-of-month (<code>15</code>) and day-of-week (<code>1</code>) acts as an OR condition: the job runs on the 15th <em>and</em> every Monday. Quartz and AWS EventBridge reject putting <code>*</code> in both fields outright. One of them must be <code>?</code> (no specific value).
+      </p>
+
+      <h2>3. Sunday Numbering (0 vs. 7 vs. 1)</h2>
+      <p>
+        Linux Vixie cron treats both <code>0</code> and <code>7</code> as Sunday. Quartz and AWS EventBridge map <code>1</code> to Sunday and <code>7</code> to Saturday. Copy a weekend batch schedule across without adjusting the offset and it shifts by 24 hours.
+      </p>
+
+      <pre><code>Standard 5-field (Linux / GitHub Actions): 0 9 * * 1-5   (Mon-Fri at 09:00)
+6-field with seconds (Spring / Node):      0 0 9 * * 1-5
+AWS EventBridge (6 fields + ?):            0 9 ? * MON-FRI *</code></pre>
+
+      <h2>Testing Cron Dialects Locally</h2>
+      <p>
+        Instead of guessing which parser rules apply before pushing a CloudFormation or Terraform change, you can switch between Standard 5-field, Seconds 6-field, Quartz, and AWS EventBridge inside the <a href="https://privautils.com/coding/crontab-builder">PrivaUtils Crontab Builder</a>. Switching dialects updates the field count and <code>?</code> wildcards automatically, translates the schedule into plain English, and previews upcoming run timestamps in your browser.
+      </p>
+      <p>
+        It lives alongside our other <a href="https://privautils.com/coding">developer utilities</a> with zero server tracking and no ads blocking the editor. You can test the full suite directly at <a href="https://privautils.com/">privautils.com</a>.
+      </p>
+    </article>
+  </main>
+  <footer>
+    Previous note: <a href="/json-formatter-64-bit-snowflake-id-bug.html">The Silent Bug in Browser JSON Formatters (64-Bit Snowflake IDs)</a> · <a href="/">Back to Index</a>
+  </footer>
+</body>
+</html>

@@ -1,0 +1,106 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>The Silent Bug in Browser JSON Formatters (64-Bit IDs)</title>
+  <meta name="description" content="Why standard JSON.parse() silently corrupts 64-bit Snowflake IDs above Number.MAX_SAFE_INTEGER, and how BigInt-safe browser formatters prevent data loss." />
+  <meta name="robots" content="index, follow" />
+  <link rel="canonical" href="https://privautils.github.io/json-formatter-64-bit-snowflake-id-bug.html" />
+  <meta property="og:type" content="article" />
+  <meta property="og:title" content="The Silent Bug in Browser JSON Formatters (64-Bit Snowflake IDs)" />
+  <meta property="og:description" content="Standard JavaScript JSON.parse() rounds 64-bit Snowflake IDs without warning. Here is why it happens and how to avoid silent ID corruption." />
+  <meta property="og:url" content="https://privautils.github.io/json-formatter-64-bit-snowflake-id-bug.html" />
+  <script type="application/ld+json">
+  {
+    "@context": "https://schema.org",
+    "@graph": [
+      {
+        "@type": "TechArticle",
+        "headline": "The Silent Bug in Browser JSON Formatters (64-Bit Snowflake IDs)",
+        "description": "How IEEE 754 floating-point precision in JSON.parse() corrupts 64-bit Snowflake IDs, plus browser-side JWT inspection and ReDoS-safe regex testing.",
+        "url": "https://privautils.github.io/json-formatter-64-bit-snowflake-id-bug.html",
+        "datePublished": "2026-12-12",
+        "dateModified": "2026-12-12",
+        "about": {
+          "@type": "WebApplication",
+          "name": "PrivaUtils JSON Formatter",
+          "url": "https://privautils.com/coding/json-formatter"
+        }
+      },
+      {
+        "@type": "BreadcrumbList",
+        "itemListElement": [
+          { "@type": "ListItem", "position": 1, "name": "Home", "item": "https://privautils.github.io/" },
+          { "@type": "ListItem", "position": 2, "name": "64-Bit Snowflake ID JSON Bug", "item": "https://privautils.github.io/json-formatter-64-bit-snowflake-id-bug.html" }
+        ]
+      }
+    ]
+  }
+  </script>
+  <style>
+    :root { --bg:#ffffff; --text:#1f2328; --muted:#59636e; --border:#d0d7de; --accent:#0969da; --code-bg:#f6f8fa; }
+    @media (prefers-color-scheme: dark) {
+      :root { --bg:#0d1117; --text:#e6edf3; --muted:#8b949e; --border:#30363d; --accent:#58a6ff; --code-bg:#161b22; }
+    }
+    body { font-family:-apple-system,BlinkMacSystemFont,"Segoe UI",Helvetica,Arial,sans-serif; background:var(--bg); color:var(--text); line-height:1.68; max-width:780px; margin:0 auto; padding:2.5rem 1.25rem; }
+    nav { font-size:0.9rem; margin-bottom:1.5rem; color:var(--muted); }
+    h1, h2 { line-height:1.3; margin-top:2rem; }
+    h1 { font-size:1.85rem; margin-top:0; border-bottom:1px solid var(--border); padding-bottom:0.6rem; }
+    h2 { font-size:1.35rem; }
+    a { color:var(--accent); text-decoration:none; }
+    a:hover { text-decoration:underline; }
+    code { background:var(--code-bg); padding:0.15rem 0.35rem; border-radius:4px; font-size:0.9em; }
+    pre { background:var(--code-bg); padding:1rem; border-radius:6px; overflow-x:auto; border:1px solid var(--border); }
+    pre code { background:none; padding:0; }
+    footer { margin-top:3rem; padding-top:1.25rem; border-top:1px solid var(--border); color:var(--muted); font-size:0.9rem; }
+  </style>
+</head>
+<body>
+  <nav><a href="/">PrivaUtils Technical Reference</a> / 64-Bit Snowflake IDs</nav>
+  <main>
+    <article>
+      <h1>The Silent Bug in Browser JSON Formatters (64-Bit Snowflake IDs)</h1>
+
+      <p>
+        Grab a 64-bit Discord, X, or database Snowflake ID like <code>1791234567890123459</code>, paste it into almost any online JSON formatter, and hit Format. Look closely at the last three digits. More often than not, <code>459</code> quietly turned into <code>500</code>.
+      </p>
+      <p>
+        No warning banner appears. The JSON still validates cleanly.
+      </p>
+
+      <h2>Why JSON.parse() Corrupts Large Integers</h2>
+      <p>
+        JavaScript's native <code>JSON.parse()</code> turns every JSON number into an IEEE 754 double-precision float. Doubles only represent integers accurately up to 53 bits. Once a value crosses <code>Number.MAX_SAFE_INTEGER</code> (<code>9,007,199,254,740,991</code>), the engine drops the least significant bits:
+      </p>
+      <pre><code>JSON.parse('{"id": 1791234567890123459}').id
+// -&gt; 1791234567890123500 (wrong record ID)</code></pre>
+      <p>
+        Copy that formatted payload into Postman, a staging seed script, or a unit test fixture, and your lookup either hits a different record or returns a 404.
+      </p>
+      <p>
+        To prevent silent rounding, the <a href="https://privautils.com/coding/json-formatter">PrivaUtils JSON Formatter</a> runs a BigInt-safe parser inside a background Web Worker. 64-bit integers stay exact across pretty-printing, tree view, tabular grid view, trailing-comma auto-repair, and CSV, YAML, or ZIP exports.
+      </p>
+
+      <h2>Two Other Places Online Dev Tools Bite You</h2>
+      <p>
+        <strong>1. Leaking bearer tokens in hosted JWT decoders:</strong> Staging and production JWTs carry user IDs, scopes, and tenant metadata. Pasting them into a third-party site that sends payloads to a backend server is an avoidable security leak. Our local <a href="https://privautils.com/coding/jwt-inspector">JWT Inspector</a> decodes JOSE headers, checks expiration timestamps, and verifies HS256 and RS256 signatures directly through the browser's native WebCrypto API.
+      </p>
+      <p>
+        <strong>2. Tab freezes from catastrophic regex backtracking (ReDoS):</strong> Testing a nested quantifier like <code>(a+)+$</code> against thirty <code>a</code> characters followed by <code>!</code> locks up the main browser thread. Our <a href="https://privautils.com/coding/regex-tester">RegEx Tester</a> executes patterns inside an isolated Web Worker with a hard 200ms timeout guard, aborting runaway matches cleanly before the editor hangs. If you want a lighter, private setup compared to heavier hosted regex or encoding suites, you can also review the <a href="https://privautils.com/compare/cyberchef-alternative">CyberChef alternative comparison</a>.
+      </p>
+
+      <p>
+        Every utility runs strictly in local browser RAM with zero server uploads. Open the DevTools Network tab on <a href="https://privautils.com/">privautils.com</a> to test the implementation yourself.
+      </p>
+    </article>
+  </main>
+  <footer>
+    Previous note: <a href="/uuid-v7-ulid-postgres-primary-keys.html">Why I Stopped Using UUID v4 for Postgres Primary Keys</a>
+    <br />
+    Next note: <a href="/linux-cron-vs-aws-eventbridge-quartz.html">Why Your Cron Expression Worked in Linux and Failed in AWS EventBridge</a>
+    <br />
+    <a href="/">Back to Index</a>
+  </footer>
+</body>
+</html>
